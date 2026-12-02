@@ -1,11 +1,10 @@
 import { resolve } from 'node:path'
-import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import { defineConfig } from 'electron-vite'
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
     build: {
-      rollupOptions: {
+      rolldownOptions: {
         input: {
           index: resolve(__dirname, 'src/main/index.ts')
         }
@@ -13,9 +12,8 @@ export default defineConfig({
     }
   },
   preload: {
-    plugins: [externalizeDepsPlugin()],
     build: {
-      rollupOptions: {
+      rolldownOptions: {
         input: {
           hud: resolve(__dirname, 'src/preload/hud.ts'),
           settings: resolve(__dirname, 'src/preload/settings.ts'),
@@ -34,7 +32,7 @@ export default defineConfig({
   },
   renderer: {
     build: {
-      rollupOptions: {
+      rolldownOptions: {
         input: {
           hud: resolve(__dirname, 'src/renderer/hud/index.html'),
           settings: resolve(__dirname, 'src/renderer/settings/index.html'),
