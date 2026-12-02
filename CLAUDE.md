@@ -20,7 +20,7 @@ older Windows-only .NET WPF app. Two things shaped the architecture directly:
 
 ## Commands
 
-Run from `app/`:
+Run from the repo root:
 
 - `npm run dev` — start in development (electron-vite, hot reload). This serves
   renderer pages from a Vite dev server (`http://localhost:5173`), **not** `file://`
@@ -368,6 +368,17 @@ a second live channel: a result is safe to retry and can't desync, unlike the st
 bidirectional link the old WPF/Unity pair used. That POST is also what tells the main
 process a turn is over, so it can start the next queued player. `/sprites/*` serves the
 coin game's art from `resources/coinks/`.
+
+**Loopback is not the whole boundary.** `127.0.0.1` keeps other machines out but
+not web pages in the streamer's own browser, so the server also:
+
+- answers only requests whose `Host` is `127.0.0.1:<port>` or `localhost:<port>`
+  (421 otherwise), which defeats DNS rebinding;
+- accepts `POST /coinks/result` only as `application/json` (forcing a CORS
+  preflight the server never answers) and rejects a foreign `Origin`.
+
+Any new route that changes state needs the same two checks. The smoke harness
+asserts all of them.
 
 Two things to keep in mind when extending it:
 

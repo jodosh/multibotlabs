@@ -38,6 +38,7 @@ const STATIC_MIME_TYPES: Record<string, string> = {
 
 const SSE_HEARTBEAT_MS = 20_000
 const MAX_POST_BYTES = 64 * 1024
+const MAX_PLAYER_NAME_LENGTH = 64
 
 /**
  * Serves the OBS browser-source overlay page over local HTTP and pushes
@@ -154,7 +155,41 @@ export class OverlayServer {
     for (const client of this.clients.keys()) client.write(payload)
   }
 
+  // Binding to 127.0.0.1 keeps other machines out, but not other *origins*:
+  // a web page in the streamer's own browser can reach this server too.
+  //
+  // - DNS rebinding: a hostile domain re-resolves to 127.0.0.1, after which
+  //   the browser treats this server as same-origin with it and lets it read
+  //   /events and /media/. Its requests still carry that domain in Host, so
+  //   accepting only our own loopback names shuts that out.
+  // - Cross-site requests are covered per route (see handleCoinksResult).
+  private isAllowedHost(host: string | undefined): boolean {
+    return host === `127.0.0.1:${this._port}` || host === `localhost:${this._port}`
+  }
+
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (!this.isAllowedHost(req.headers.host)) {
+      res.writeHead(421).end('Misdirected Request')
+      return
+    }
+
+    try {
+      await this.route(req, res)
+    } catch (error) {
+      // A malformed percent-escape (`/media/%E0`) makes decodeURIComponent
+      // throw. Without this the request would hang with no response and the
+      // rejection would surface as unhandled in the main process.
+      if (error instanceof URIError) {
+        if (!res.headersSent) res.writeHead(400).end('Bad Request')
+        return
+      }
+      console.error('[overlay] request failed:', error)
+      if (!res.headersSent) res.writeHead(500).end('Internal Server Error')
+      else res.destroy()
+    }
+  }
+
+  private async route(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${this._port}`)
 
     if (url.pathname === '/events') return this.handleEvents(req, res, url.searchParams.get('feature') ?? '')
@@ -199,7 +234,27 @@ export class OverlayServer {
   // rather than a second live channel: a game result is safe to retry and
   // can't desync, unlike the stateful bidirectional link the old WPF/Unity
   // pair used.
+  //
+  // It is also the one route that changes state, so it must not accept a
+  // cross-site request. Any web page can send a "simple" POST here without a
+  // CORS preflight, and JSON.parse doesn't care what Content-Type said — so
+  // an open tab could record fake leaderboard scores or end a game early.
+  // Requiring application/json forces a preflight, which this server never
+  // answers; checking Origin covers browsers that skip it. A request with no
+  // Origin isn't from a web page (the overlay's own fetch always sends one on
+  // POST), and anything that can send it already runs on this machine.
   private async handleCoinksResult(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const contentType = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase()
+    if (contentType !== 'application/json') {
+      res.writeHead(415).end('Expected application/json')
+      return
+    }
+    const origin = req.headers.origin
+    if (origin !== undefined && !this.isAllowedHost(origin.replace(/^http:\/\//, ''))) {
+      res.writeHead(403).end('Forbidden')
+      return
+    }
+
     const chunks: Buffer[] = []
     let size = 0
     for await (const chunk of req) {
@@ -214,7 +269,15 @@ export class OverlayServer {
 
     try {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as Partial<CoinksResult>
-      if (typeof body.player !== 'string' || typeof body.score !== 'number' || !Number.isFinite(body.score)) {
+      // Twitch logins are at most 25 characters; the cap keeps the persisted
+      // leaderboard from holding arbitrarily large names.
+      if (
+        typeof body.player !== 'string' ||
+        body.player.length === 0 ||
+        body.player.length > MAX_PLAYER_NAME_LENGTH ||
+        typeof body.score !== 'number' ||
+        !Number.isFinite(body.score)
+      ) {
         res.writeHead(400).end('Expected { player: string, score: number }')
         return
       }
@@ -415,7 +478,7 @@ export class OverlayServer {
 
   private proxyUpgrade(req: http.IncomingMessage, socket: net.Socket, head: Buffer): void {
     const devServerUrl = process.env['ELECTRON_RENDERER_URL']
-    if (!devServerUrl) {
+    if (!devServerUrl || !this.isAllowedHost(req.headers.host)) {
       socket.destroy()
       return
     }

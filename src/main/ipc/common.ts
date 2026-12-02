@@ -27,7 +27,26 @@ export function registerCommonIpc(): void {
     BrowserWindow.fromWebContents(event.sender)?.close()
   })
 
-  ipcMain.on('hud:open-url', (_event, url: string) => {
-    void shell.openExternal(url)
+  // Only ever asked to open the project's own pages. Checked here rather than
+  // trusted from the renderer: shell.openExternal hands the string to the OS,
+  // which will launch whatever handles its scheme (file:, custom protocols),
+  // so a compromised renderer must not get to choose it.
+  ipcMain.on('hud:open-url', (_event, url: unknown) => {
+    if (typeof url === 'string' && isAllowedExternalUrl(url)) void shell.openExternal(url)
+    else console.warn('[ipc] refused to open external URL:', url)
   })
+}
+
+const EXTERNAL_URL_PREFIXES = ['https://github.com/jodosh/multibotlabs/', 'https://labs.streambotty.com/']
+
+function isAllowedExternalUrl(url: string): boolean {
+  try {
+    // Compared after URL normalizes it (scheme/host case, default port), and
+    // every prefix ends in a path slash, so `https://github.com.evil/` or
+    // `https://user@labs.streambotty.com.evil/` can't match.
+    const href = new URL(url).href
+    return EXTERNAL_URL_PREFIXES.some((prefix) => href.startsWith(prefix))
+  } catch {
+    return false
+  }
 }
