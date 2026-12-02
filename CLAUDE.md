@@ -372,7 +372,18 @@ The stream is one-directional except for **`POST /coinks/result`**, the coin gam
 way of reporting a finished game. It is deliberately a plain stateless POST rather than
 a second live channel: a result is safe to retry and can't desync, unlike the stateful
 bidirectional link the old WPF/Unity pair used. That POST is also what tells the main
-process a turn is over, so it can start the next queued player. `/sprites/*` serves the
+process a turn is over, so it can start the next queued player.
+
+Because that POST is the only way a game ends, `CoinksModule` guards against an
+overlay that never sends it (#19): it doesn't start a game while no Coinks
+overlay is connected (the queue waits instead), it gives up on a game 15s after
+the last Coinks overlay disconnects, and it scores a result only if it's for
+the player whose game is in progress. A Coinks page that connects mid-game is
+sent the current game, to that client alone, through the server's
+`onClientConnected` hook, so a reloaded browser source picks the turn back up.
+There is deliberately **no game timeout**: the overlay auto-throws an idle
+player's coins every 20s, so a live overlay always finishes, and bonus-coin
+tiles make a real game's length unbounded. `/sprites/*` serves the
 coin game's art from `resources/coinks/`.
 
 **Loopback is not the whole boundary.** `127.0.0.1` keeps other machines out but

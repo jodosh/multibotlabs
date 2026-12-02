@@ -69,7 +69,10 @@ export class OverlayServer {
     private readonly onClientsChanged: (count: number) => void,
     private readonly onCoinksResult: (result: CoinksResult) => void = () => {},
     private readonly gameAssetsRoot: () => string = () => '',
-    private readonly hypeAssetsRoot: () => string = () => ''
+    private readonly hypeAssetsRoot: () => string = () => '',
+    // Lets a feature bring a newly connected page up to date — sent to that
+    // client alone, so pages already showing the right thing aren't disturbed.
+    private readonly onClientConnected: (feature: string, send: (event: OverlayEvent) => void) => void = () => {}
   ) {}
 
   get status(): OverlayServerStatus {
@@ -216,6 +219,7 @@ export class OverlayServer {
 
     this.clients.set(res, feature)
     this.onClientsChanged(this.clients.size)
+    this.onClientConnected(feature, (event) => res.write(`data: ${JSON.stringify(event)}\n\n`))
 
     // Listen on all three: `req.on('close')` alone misses cases where the
     // browser drops an SSE connection without a clean teardown (observed when
