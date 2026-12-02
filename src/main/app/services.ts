@@ -5,6 +5,7 @@ import { MediaLibrary } from '../library/mediaLibrary'
 import { PlaybackQueue } from '../library/playbackQueue'
 import { CoinksScores } from '../library/coinksScores'
 import { HypeTrainEventSub } from '../twitch/hypeTrainEventSub'
+import { getSettings } from './settingsState'
 
 // The process-wide service singletons. These were constructed at index.ts's
 // module scope and still are — just somewhere that isn't the entry point, so
@@ -33,7 +34,7 @@ import { HypeTrainEventSub } from '../twitch/hypeTrainEventSub'
 // side effects ordered against those switches. Check before adding to this list.
 
 export const moduleManager = new ModuleManager()
-export const chatClient = new TwitchChatClient()
+export const chatClient = new TwitchChatClient(() => getSettings().twitch.expiresAt)
 export const soundLibrary = new SoundLibrary()
 export const mediaLibrary = new MediaLibrary()
 export const playbackQueue = new PlaybackQueue()

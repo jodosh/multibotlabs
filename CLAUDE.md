@@ -287,6 +287,12 @@ every module sets `running` — so the HUD shows bots as connected and working w
 no message can ever arrive. Throwing routes into the `catch` each module already has
 around `acquire()`, so the tile turns red without touching all nine.
 
+For the same reason `acquire()` also refuses, without connecting, a token whose
+`expiresAt` has passed or that Twitch already refused at login. A refused login
+takes tmi.js ~10s to give up, and the startup enable pass runs bot by bot before
+the HUD exists, so an expired token used to hold the HUD back for close to a
+minute. Network failures are deliberately not remembered and still retry.
+
 All chat-driven modules share one `TwitchChatClient` (`src/main/modules/
 twitchChatClient.ts`) instead of opening their own IRC connection — `acquire()`/
 `release()` are ref-counted, so the connection stays open as long as at least one
