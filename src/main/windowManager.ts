@@ -1,4 +1,4 @@
-import { app, BrowserWindow, screen } from 'electron'
+import { app, BrowserWindow, screen, shell } from 'electron'
 import { join } from 'node:path'
 
 const GAP_ABOVE_HUD = 12
@@ -29,9 +29,20 @@ function positionAboveHud(hudWindow: BrowserWindow | undefined, width: number, h
   return { x, y }
 }
 
+// App windows only ever show the app's own pages. Nothing in them opens a
+// window or navigates (external links go through the `hud:open-url` IPC
+// allowlist), so refuse both outright: a stray link or injected markup then
+// can't load remote content into a window that has a preload bridge.
+function lockToAppContent(win: BrowserWindow): void {
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', (event) => event.preventDefault())
+}
+
 function loadRenderer(win: BrowserWindow, name: string, query?: Record<string, string>): void {
   const devServerUrl = process.env['ELECTRON_RENDERER_URL']
   const queryString = query ? `?${new URLSearchParams(query).toString()}` : ''
+
+  lockToAppContent(win)
 
   if (devServerUrl) {
     void win.loadURL(`${devServerUrl}/${name}/index.html${queryString}`)
@@ -300,7 +311,7 @@ export function createAuthWindow(hudWindow?: BrowserWindow): BrowserWindow {
   const width = 500
   const height = 650
 
-  return new BrowserWindow({
+  const win = new BrowserWindow({
     width,
     height,
     title: 'Log in with Twitch',
@@ -309,6 +320,14 @@ export function createAuthWindow(hudWindow?: BrowserWindow): BrowserWindow {
     webPreferences: {
     }
   })
+  // Navigation is left alone here — the login flow moves between Twitch's own
+  // pages and twitchAuth.ts intercepts the redirect. Pop-ups (help, terms,
+  // password reset) go to the system browser instead of a new app window.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('https://')) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  return win
 }
 
 // Never shown. Exists purely to host <audio> and speechSynthesis, which are

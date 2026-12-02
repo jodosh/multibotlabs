@@ -38,6 +38,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, writeFileSync, appendFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import http from 'node:http'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
@@ -516,6 +517,41 @@ async function checkOverlay() {
     check('POST /coinks/result accepts a result', res.ok, `got ${res.status}`)
   } catch (error) {
     check('POST /coinks/result accepts a result', false, error.message)
+  }
+
+  // The protections against web pages in the streamer's browser. Node's fetch
+  // won't let a caller override Host, so that one goes through node:http.
+  try {
+    const status = await new Promise((resolve, reject) => {
+      const req = http.get({ host: '127.0.0.1', port: OVERLAY_PORT, path: '/overlay/', headers: { host: `rebind.example:${OVERLAY_PORT}` } }, (res) => {
+        res.resume()
+        resolve(res.statusCode)
+      })
+      req.on('error', reject)
+    })
+    check('foreign Host header is refused', status === 421, `got ${status}`)
+  } catch (error) {
+    check('foreign Host header is refused', false, error.message)
+  }
+
+  const crossSite = [
+    ['text/plain POST /coinks/result is refused', { 'content-type': 'text/plain' }, 415],
+    ['cross-origin POST /coinks/result is refused', { 'content-type': 'application/json', origin: 'https://evil.example' }, 403]
+  ]
+  for (const [label, headers, expected] of crossSite) {
+    try {
+      const res = await fetch(`${base}/coinks/result`, { method: 'POST', headers, body: JSON.stringify({ player: '__smoke_forged__', score: 9999 }) })
+      check(label, res.status === expected, `got ${res.status}`)
+    } catch (error) {
+      check(label, false, error.message)
+    }
+  }
+
+  try {
+    const res = await fetch(`${base}/media/%E0`)
+    check('malformed percent-escape gets 400, not a hang', res.status === 400, `got ${res.status}`)
+  } catch (error) {
+    check('malformed percent-escape gets 400, not a hang', false, error.message)
   }
 }
 
