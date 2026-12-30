@@ -10,6 +10,19 @@ import {
 } from '../modules/moduleRegistry'
 import * as windows from '../windows/windowRegistry'
 
+// The latest width asked for while the HUD was minimized, applied on restore.
+let pendingWidth: number | undefined
+
+function resizeHud(width: number): void {
+  const hud = windows.getHud()
+  if (!hud) return
+  const bounds = hud.getBounds()
+  const workArea = screen.getDisplayMatching(bounds).workArea
+  const rightEdge = bounds.x + bounds.width
+  const x = Math.max(rightEdge - width, workArea.x)
+  hud.setBounds({ ...bounds, x, width })
+}
+
 export function registerHudIpc(): void {
   ipcMain.handle('hud:get-modules', () => summarize(orderedVisibleModules()))
 
@@ -44,6 +57,10 @@ export function registerHudIpc(): void {
     if (key) windows.toggle(key)
   })
 
+  ipcMain.on('hud:minimize', () => {
+    windows.getHud()?.minimize()
+  })
+
   ipcMain.on('hud:quit', () => {
     app.quit()
   })
@@ -59,10 +76,19 @@ export function registerHudIpc(): void {
   ipcMain.on('hud:resize', (_event, width: number) => {
     const hud = windows.getHud()
     if (!hud) return
-    const bounds = hud.getBounds()
-    const workArea = screen.getDisplayMatching(bounds).workArea
-    const rightEdge = bounds.x + bounds.width
-    const x = Math.max(rightEdge - width, workArea.x)
-    hud.setBounds({ ...bounds, x, width })
+    // Every bot status change re-renders the bar and lands here, including
+    // while it's minimized, when moving or resizing it could disturb it.
+    if (hud.isMinimized()) {
+      if (pendingWidth === undefined) {
+        hud.once('restore', () => {
+          const latest = pendingWidth
+          pendingWidth = undefined
+          if (latest !== undefined) resizeHud(latest)
+        })
+      }
+      pendingWidth = width
+      return
+    }
+    resizeHud(width)
   })
 }

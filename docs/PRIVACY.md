@@ -61,7 +61,8 @@ where it goes. There is no upload, no endpoint, no background submission — the
 It **includes**: app and Electron/Chrome/Node versions, your OS and architecture,
 each bot's enabled state, status and last error, chat/EventSub/overlay connection
 state, counts of your library entries, and your non-secret configuration (bits
-prices, volumes, the TTS voice name, the overlay port, bot order).
+prices, volumes, the TTS voice name, the overlay port, bot order), and whether the
+bar is minimized.
 
 It **never includes**: your access token, your Twitch login name, your user ID,
 any chat message, the AtMe queue, Coinks player names, or any file path (sound
