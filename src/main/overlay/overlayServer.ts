@@ -39,6 +39,11 @@ const STATIC_MIME_TYPES: Record<string, string> = {
 const SSE_HEARTBEAT_MS = 20_000
 const MAX_POST_BYTES = 64 * 1024
 const MAX_PLAYER_NAME_LENGTH = 64
+// Each /events subscriber holds a socket open for the whole stream. A real
+// setup is one browser source per overlay feature, maybe doubled across OBS
+// scenes, so this is far above legitimate use while still bounding how many a
+// misbehaving local page can pin open (CWE-770).
+const MAX_SSE_CLIENTS = 32
 
 /**
  * Serves the OBS browser-source overlay page over local HTTP and pushes
@@ -69,7 +74,10 @@ export class OverlayServer {
     private readonly onClientsChanged: (count: number) => void,
     private readonly onCoinksResult: (result: CoinksResult) => void = () => {},
     private readonly gameAssetsRoot: () => string = () => '',
-    private readonly hypeAssetsRoot: () => string = () => ''
+    private readonly hypeAssetsRoot: () => string = () => '',
+    // Lets a feature bring a newly connected page up to date — sent to that
+    // client alone, so pages already showing the right thing aren't disturbed.
+    private readonly onClientConnected: (feature: string, send: (event: OverlayEvent) => void) => void = () => {}
   ) {}
 
   get status(): OverlayServerStatus {
@@ -207,6 +215,14 @@ export class OverlayServer {
   }
 
   private handleEvents(req: http.IncomingMessage, res: http.ServerResponse, feature: string): void {
+    // Prune first so sockets that died without a clean close don't count
+    // against the cap and lock out a browser source that is reconnecting.
+    if (this.clients.size >= MAX_SSE_CLIENTS) this.pruneDeadClients()
+    if (this.clients.size >= MAX_SSE_CLIENTS) {
+      res.writeHead(503, { 'Retry-After': '5' }).end('Too many overlay connections')
+      return
+    }
+
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
@@ -216,6 +232,7 @@ export class OverlayServer {
 
     this.clients.set(res, feature)
     this.onClientsChanged(this.clients.size)
+    this.onClientConnected(feature, (event) => res.write(`data: ${JSON.stringify(event)}\n\n`))
 
     // Listen on all three: `req.on('close')` alone misses cases where the
     // browser drops an SSE connection without a clean teardown (observed when

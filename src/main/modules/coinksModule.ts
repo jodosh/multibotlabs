@@ -8,6 +8,12 @@ export interface CoinksConfig {
   coinsPerGame: number
 }
 
+// How long a game survives with no Coinks overlay connected before it is
+// given up on. Long enough for a browser source to reload (the page's SSE
+// retry is 2s) without losing the player's turn.
+const OVERLAY_GONE_GRACE_MS = 15_000
+const WATCH_INTERVAL_MS = 1000
+
 export interface CoinksState {
   currentPlayer: string | undefined
   queue: string[]
@@ -24,6 +30,13 @@ export interface CoinksState {
  * Keeping the queue here rather than in the overlay matters: a browser source
  * can be reloaded or closed mid-stream, and the line of waiting viewers should
  * survive that. It is still in-memory only, so it resets when the app does.
+ *
+ * The overlay's result is the only thing that ends a game, so this also has
+ * to cope with an overlay that never sends one (#19). A working overlay always
+ * finishes — it throws an idle player's coins for them — so the stuck cases
+ * are all "no overlay": none connected when the game would start, or the one
+ * playing it went away. Hence no game timeout: bonus coins make a real game's
+ * length unbounded, and a timeout would only ever cut those short.
  */
 export class CoinksModule implements IBotModule {
   readonly id = 'coinks'
@@ -35,6 +48,11 @@ export class CoinksModule implements IBotModule {
   private _lastError: string | undefined
   private queue: string[] = []
   private currentPlayer: string | undefined
+  // Polls the overlay connection, but only while there is a game or a queue
+  // to look after — same reasoning as ModuleManager.watchStatus(): the
+  // connection changes in several places, and a poll can't miss one.
+  private watchTimer: NodeJS.Timeout | undefined
+  private overlayGoneSince: number | undefined
   private readonly onMessage = (event: ChatMessageEvent): void => this.handleMessage(event)
 
   constructor(
@@ -79,6 +97,7 @@ export class CoinksModule implements IBotModule {
     if (this._status === 'stopped') return
     this.chatClient.off('message', this.onMessage)
     await this.chatClient.release()
+    this.stopWatching()
     this.queue = []
     this.currentPlayer = undefined
     this.onStateChanged(this.state())
@@ -86,14 +105,21 @@ export class CoinksModule implements IBotModule {
     this._status = 'stopped'
   }
 
-  /** Called when the overlay reports a finished game. Advances the queue. */
-  finishGame(player: string): void {
-    // Ignore a result for someone who isn't the active player — a stale
-    // overlay reconnecting could otherwise cut the current game short.
-    if (this.currentPlayer !== undefined && player !== this.currentPlayer) return
+  /**
+   * Called when the overlay reports a finished game. Advances the queue.
+   * Returns whether the result was accepted, which is what decides if it goes
+   * on the leaderboard.
+   */
+  finishGame(player: string): boolean {
+    // Only the game in progress can be finished. A result for anyone else is
+    // stale: a second overlay finishing the same game later, or a game that
+    // was already given up on. Recording those would score one game twice.
+    if (this.currentPlayer === undefined || player !== this.currentPlayer) return false
     this.currentPlayer = undefined
+    this.overlayGoneSince = undefined
     this.onStateChanged(this.state())
     this.startNextIfIdle()
+    return true
   }
 
   /** Used by the manager window's Test button. */
@@ -106,12 +132,62 @@ export class CoinksModule implements IBotModule {
 
   private startNextIfIdle(): void {
     if (this.currentPlayer !== undefined) return
+    // With no overlay to play it, a started game is lost and would hold the
+    // queue forever. Leave the queue waiting; watch() starts it once an
+    // overlay connects.
+    if (this.queue.length > 0 && !this.overlayConnected()) {
+      this.startWatching()
+      return
+    }
     const next = this.queue.shift()
-    if (next === undefined) return
+    if (next === undefined) {
+      this.stopWatching()
+      return
+    }
 
     this.currentPlayer = next
+    this.overlayGoneSince = undefined
     this.onStateChanged(this.state())
     this.startGame(next, this.config().coinsPerGame)
+    this.startWatching()
+  }
+
+  private startWatching(): void {
+    if (this.watchTimer) return
+    this.watchTimer = setInterval(() => this.watch(), WATCH_INTERVAL_MS)
+  }
+
+  private stopWatching(): void {
+    if (this.watchTimer) clearInterval(this.watchTimer)
+    this.watchTimer = undefined
+    this.overlayGoneSince = undefined
+  }
+
+  private watch(): void {
+    if (this.currentPlayer === undefined) {
+      // Waiting on an overlay to start the queue.
+      this.startNextIfIdle()
+      return
+    }
+
+    if (this.overlayConnected()) {
+      this.overlayGoneSince = undefined
+      return
+    }
+
+    const now = Date.now()
+    this.overlayGoneSince ??= now
+    if (now - this.overlayGoneSince < OVERLAY_GONE_GRACE_MS) return
+
+    const player = this.currentPlayer
+    this.currentPlayer = undefined
+    this.overlayGoneSince = undefined
+    this.onStateChanged(this.state())
+    const waiting = this.queue.length > 0 ? ' The queue continues when the overlay is back.' : ''
+    this.chatClient
+      .say(this.channel(), `The coin game overlay went away, so @${player}'s game was lost.${waiting}`)
+      .catch((error) => console.error('[coinks] could not tell chat about a lost game:', error))
+    this.startNextIfIdle()
   }
 
   private handleMessage(event: ChatMessageEvent): void {

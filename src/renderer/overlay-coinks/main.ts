@@ -552,7 +552,14 @@ source.addEventListener('message', (message) => {
     return
   }
 
-  if (event.type === 'coinks:start') startGame(event.player, event.coins, event.volume)
+  if (event.type === 'coinks:start') {
+    // Main re-sends the current game to a page that connects mid-game. A page
+    // that only lost its event stream (no reload) is still playing it, and
+    // restarting would wipe the player's progress. Not while 'gameOver',
+    // though: that game is finished, and the same viewer may have rejoined.
+    if ((state === 'playing' || state === 'aboutToEnd') && player === event.player) return
+    startGame(event.player, event.coins, event.volume)
+  }
   else if (event.type === 'coinks:throw') throwCoin()
 })
 

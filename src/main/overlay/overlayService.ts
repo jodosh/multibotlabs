@@ -28,11 +28,26 @@ export const overlayServer = new OverlayServer(
     broadcastHypeTrainOverlayStatus()
   },
   (result) => {
-    void coinksScores.record(result.player, result.score)
-    moduleRefs.coinks?.finishGame(result.player)
+    // Scored only if it finished the game in progress — see finishGame().
+    if (moduleRefs.coinks?.finishGame(result.player)) void coinksScores.record(result.player, result.score)
   },
   gameAssetsRoot,
-  hypeAssetsRoot
+  hypeAssetsRoot,
+  (feature, send) => {
+    // A Coinks page that (re)connects mid-game has no game running: a reloaded
+    // browser source starts blank. Hand it the current game, or the turn could
+    // only end by the overlay-gone timeout in CoinksModule. The page ignores
+    // this if it's already playing that player's game.
+    if (feature !== 'coinks') return
+    const player = moduleRefs.coinks?.state().currentPlayer
+    if (player === undefined) return
+    send({
+      type: 'coinks:start',
+      player,
+      coins: getSettings().modules.coinks.coinsPerGame,
+      volume: getSettings().modules.coinks.volume
+    })
+  }
 )
 
 export function overlayStatus(): {

@@ -528,9 +528,43 @@ async function checkOverlay() {
     check('GET /events serves an SSE stream', false, error.message)
   }
 
+  // CWE-770: /events holds a socket per subscriber, so the server caps how many
+  // it keeps. Fill it to the cap (32), check the next one is refused, then
+  // release them and check a new subscriber gets in again.
+  {
+    const SSE_CAP = 32
+    const held = []
+    try {
+      for (let i = 0; i < SSE_CAP + 1; i++) {
+        const controller = new AbortController()
+        const res = await fetch(`${base}/events?feature=smoke-cap`, { signal: controller.signal })
+        held.push({ controller, status: res.status })
+      }
+      const statuses = held.map((h) => h.status)
+      check(`/events accepts up to ${SSE_CAP} subscribers`, statuses.slice(0, SSE_CAP).every((s) => s === 200), statuses.join(','))
+      check('/events refuses a subscriber past the cap with 503', statuses[SSE_CAP] === 503, `got ${statuses[SSE_CAP]}`)
+    } catch (error) {
+      check('/events subscriber cap', false, error.message)
+    } finally {
+      for (const h of held) h.controller.abort()
+    }
+    const recovered = await waitFor(async () => {
+      const controller = new AbortController()
+      try {
+        const res = await fetch(`${base}/events?feature=smoke-cap`, { signal: controller.signal })
+        return res.status === 200
+      } catch {
+        return false
+      } finally {
+        controller.abort()
+      }
+    }, 5000)
+    check('/events accepts subscribers again once others disconnect', recovered)
+  }
+
   // The coin game's one inbound route. Posting a result is safe and idempotent
-  // by design (see CLAUDE.md) — it records a score for a player that doesn't
-  // exist, which the leaderboard tolerates.
+  // by design (see CLAUDE.md). With no game in progress the result is ignored
+  // rather than scored, but the route still answers with success.
   try {
     const res = await fetch(`${base}/coinks/result`, {
       method: 'POST',
@@ -577,6 +611,129 @@ async function checkOverlay() {
     check('malformed percent-escape gets 400, not a hang', res.status === 400, `got ${res.status}`)
   } catch (error) {
     check('malformed percent-escape gets 400, not a hang', false, error.message)
+  }
+}
+
+// Opens an overlay-style SSE subscription and collects the events it receives.
+function openOverlayStream(feature) {
+  const controller = new AbortController()
+  const events = []
+  const done = (async () => {
+    const res = await fetch(`http://127.0.0.1:${OVERLAY_PORT}/events?feature=${feature}`, { signal: controller.signal })
+    const decoder = new TextDecoder()
+    let buffer = ''
+    for await (const chunk of res.body) {
+      buffer += decoder.decode(chunk, { stream: true })
+      let end
+      while ((end = buffer.indexOf('\n\n')) >= 0) {
+        const frame = buffer.slice(0, end)
+        buffer = buffer.slice(end + 2)
+        const data = frame.split('\n').find((line) => line.startsWith('data: '))
+        if (data) events.push(JSON.parse(data.slice('data: '.length)))
+      }
+    }
+  })().catch(() => {})
+  return {
+    events,
+    close: async () => {
+      controller.abort()
+      await done
+    }
+  }
+}
+
+async function waitFor(predicate, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await predicate()) return true
+    await sleep(200)
+  }
+  return false
+}
+
+// Issue #19: a game nobody can play must not hold the queue forever. Driven
+// through the Coinks window's own preload API plus fake overlay connections,
+// which is enough here because CoinksModule.enqueue() works whether or not
+// chat is connected (this profile has no Twitch login).
+async function checkCoinksQueue() {
+  section('Coinks queue without an overlay (#19)')
+  const startsFor = (stream, player) =>
+    stream.events.filter((event) => event.type === 'coinks:start' && event.player === player).length
+  const postResult = (player, score) =>
+    fetch(`http://127.0.0.1:${OVERLAY_PORT}/coinks/result`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ player, score })
+    })
+
+  await inHud((evaluate) => evaluate(`window.hud.openLibrary('coinks')`))
+  const target = await waitForTarget('/coinks/', 6000)
+  if (!target) {
+    check('coinks window opens', false)
+    return
+  }
+  const inCoinks = async (expression) => {
+    const deadline = Date.now() + 5000
+    for (;;) {
+      try {
+        return await withSession(target, (evaluate) => evaluate(expression))
+      } catch (error) {
+        if (Date.now() > deadline) throw error
+        await sleep(250)
+      }
+    }
+  }
+  const state = () => inCoinks('window.coinks.getState()')
+  const streams = []
+
+  try {
+    await inCoinks(`window.coinks.enqueue('__q1__')`)
+    let s = await state()
+    check('with no overlay, a join waits in the queue', s.currentPlayer === undefined && s.queue.includes('__q1__'), JSON.stringify(s))
+
+    const a = openOverlayStream('coinks')
+    streams.push(a)
+    const started = await waitFor(async () => (await state()).currentPlayer === '__q1__' && startsFor(a, '__q1__') === 1, 4000)
+    check('the queue starts once an overlay connects', started, JSON.stringify(await state()))
+
+    const b = openOverlayStream('coinks')
+    streams.push(b)
+    const resumed = await waitFor(() => startsFor(b, '__q1__') === 1, 3000)
+    check('an overlay connecting mid-game is sent the current game', resumed)
+    check('...and only that overlay', startsFor(a, '__q1__') === 1, `first overlay got ${startsFor(a, '__q1__')} starts`)
+
+    await postResult('__not_playing__', 123)
+    s = await state()
+    const board = await inCoinks('window.coinks.leaderboard()')
+    check('a result for someone not playing is ignored', s.currentPlayer === '__q1__' && !board.some((row) => row.player === '__not_playing__'), JSON.stringify(s))
+
+    await a.close()
+    await b.close()
+    streams.length = 0
+    s = await state()
+    check('the game survives a short overlay drop', s.currentPlayer === '__q1__', JSON.stringify(s))
+    const lost = await waitFor(async () => (await state()).currentPlayer === undefined, 20000)
+    check('the game is given up ~15s after the overlay goes away', lost, JSON.stringify(await state()))
+
+    const c = openOverlayStream('coinks')
+    streams.push(c)
+    await waitFor(async () => (await inCoinks('window.coinks.getOverlayStatus()')).clients > 0, 3000)
+    await inCoinks(`window.coinks.enqueue('__q2__')`)
+    await waitFor(() => startsFor(c, '__q2__') === 1, 3000)
+    await postResult('__q2__', 7)
+    s = await state()
+    const board2 = await inCoinks('window.coinks.leaderboard()')
+    check(
+      "the current player's result is scored and ends the game",
+      s.currentPlayer === undefined && board2.some((row) => row.player === '__q2__' && row.score === 7),
+      JSON.stringify(s)
+    )
+  } catch (error) {
+    check('coinks queue scenario', false, error.message)
+  } finally {
+    for (const stream of streams) await stream.close()
+    await inHud((evaluate) => evaluate(`window.hud.openLibrary('coinks')`))
+    await sleep(700)
   }
 }
 
@@ -715,6 +872,7 @@ async function main() {
     await checkSettingsWindowVerbs()
     await checkDiagnostics()
     await checkOverlay()
+    await checkCoinksQueue()
     // Leaves the bar minimized; the restart in checkPersistence brings it back.
     await checkHudMinimize()
     await checkPersistence(launch)
