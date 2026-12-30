@@ -10,6 +10,7 @@ const barElement = document.getElementById('bar') as HTMLDivElement
 const tilesContainer = document.getElementById('tiles') as HTMLDivElement
 const settingsButton = document.getElementById('settings-button') as HTMLButtonElement
 const closeButton = document.getElementById('close-button') as HTMLButtonElement
+const minimizeButton = document.getElementById('minimize-button') as HTMLButtonElement
 const updateButton = document.getElementById('update-button') as HTMLButtonElement
 
 function render(modules: ModuleSummary[]): void {
@@ -49,6 +50,10 @@ settingsButton.addEventListener('click', () => {
 settingsButton.addEventListener('contextmenu', (event) => {
   event.preventDefault()
   window.hud.toggleSettings()
+})
+
+minimizeButton.addEventListener('click', () => {
+  window.hud.minimize()
 })
 
 closeButton.addEventListener('click', () => {

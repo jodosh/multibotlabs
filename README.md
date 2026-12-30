@@ -3,7 +3,7 @@
 [labs.streambotty.com](https://labs.streambotty.com)
 
 A modular Twitch bot toolkit for streamers, built as a small cross-platform desktop
-app. A single always-on-top HUD bar lets you turn individual bots on and off during a
+app. A single HUD bar lets you turn individual bots on and off during a
 stream; each bot is independent, so you only run what you actually use.
 
 ## What it does

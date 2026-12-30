@@ -3,6 +3,7 @@ import { release } from 'node:os'
 import { getSettings } from '../app/settingsState'
 import { moduleManager, soundLibrary, mediaLibrary, coinksScores, chatClient, hypeTrainEventSub } from '../app/services'
 import { overlayServer } from '../overlay/overlayService'
+import { getHud } from '../windows/windowRegistry'
 import type { OverlayFeature } from '../overlay/types'
 
 // Builds the state summary behind "Report a Problem".
@@ -31,6 +32,7 @@ export interface DiagnosticsReport {
   generatedAt: string
   app: { version: string; electron: string; chrome: string; node: string }
   platform: { os: NodeJS.Platform; arch: string; release: string }
+  hud: { minimized: boolean }
   auth: { loggedIn: boolean; tokenExpired: boolean }
   modules: Array<{
     id: string
@@ -83,6 +85,9 @@ export function collectDiagnostics(): DiagnosticsReport {
       os: process.platform,
       arch: process.arch,
       release: release()
+    },
+    hud: {
+      minimized: getHud()?.isMinimized() ?? false
     },
     auth: {
       // Whether, not who. The login name identifies a real person's channel and

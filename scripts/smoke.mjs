@@ -419,6 +419,31 @@ async function checkSettingsWindowVerbs() {
   }
 }
 
+async function checkHudMinimize() {
+  section('HUD minimize')
+  try {
+    await inHud((evaluate) => evaluate('window.hud.openSettings()'))
+    const target = await waitForTarget('/settings/', 6000)
+    if (!target) {
+      check('settings window opens for the minimize check', false)
+      return
+    }
+    await sleep(900)
+
+    await inHud((evaluate) => evaluate("document.getElementById('minimize-button').click()"))
+    await sleep(700)
+    const hud = await withSession(target, (evaluate) =>
+      evaluate('window.settingsApi.getDiagnostics().then((d) => d.hud)')
+    )
+    check('minimize button minimizes the bar', hud.minimized === true, JSON.stringify(hud))
+
+    await inHud((evaluate) => evaluate('window.hud.toggleSettings()'))
+    await sleep(600)
+  } catch (error) {
+    check('HUD minimize', false, error.message)
+  }
+}
+
 async function checkDiagnostics() {
   section('Diagnostics report')
   try {
@@ -445,7 +470,7 @@ async function checkDiagnostics() {
     )
     const report = JSON.parse(json)
 
-    const expectedKeys = ['generatedAt', 'app', 'platform', 'auth', 'modules', 'transports', 'overlay', 'library', 'config']
+    const expectedKeys = ['generatedAt', 'app', 'platform', 'hud', 'auth', 'modules', 'transports', 'overlay', 'library', 'config']
     const missing = expectedKeys.filter((k) => !(k in report))
     check('report has all expected sections', missing.length === 0, `missing: ${missing.join(', ')}`)
 
@@ -848,6 +873,8 @@ async function main() {
     await checkDiagnostics()
     await checkOverlay()
     await checkCoinksQueue()
+    // Leaves the bar minimized; the restart in checkPersistence brings it back.
+    await checkHudMinimize()
     await checkPersistence(launch)
 
     section('Main process health')
