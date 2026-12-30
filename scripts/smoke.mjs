@@ -503,6 +503,40 @@ async function checkOverlay() {
     check('GET /events serves an SSE stream', false, error.message)
   }
 
+  // CWE-770: /events holds a socket per subscriber, so the server caps how many
+  // it keeps. Fill it to the cap (32), check the next one is refused, then
+  // release them and check a new subscriber gets in again.
+  {
+    const SSE_CAP = 32
+    const held = []
+    try {
+      for (let i = 0; i < SSE_CAP + 1; i++) {
+        const controller = new AbortController()
+        const res = await fetch(`${base}/events?feature=smoke-cap`, { signal: controller.signal })
+        held.push({ controller, status: res.status })
+      }
+      const statuses = held.map((h) => h.status)
+      check(`/events accepts up to ${SSE_CAP} subscribers`, statuses.slice(0, SSE_CAP).every((s) => s === 200), statuses.join(','))
+      check('/events refuses a subscriber past the cap with 503', statuses[SSE_CAP] === 503, `got ${statuses[SSE_CAP]}`)
+    } catch (error) {
+      check('/events subscriber cap', false, error.message)
+    } finally {
+      for (const h of held) h.controller.abort()
+    }
+    const recovered = await waitFor(async () => {
+      const controller = new AbortController()
+      try {
+        const res = await fetch(`${base}/events?feature=smoke-cap`, { signal: controller.signal })
+        return res.status === 200
+      } catch {
+        return false
+      } finally {
+        controller.abort()
+      }
+    }, 5000)
+    check('/events accepts subscribers again once others disconnect', recovered)
+  }
+
   // The coin game's one inbound route. Posting a result is safe and idempotent
   // by design (see CLAUDE.md). With no game in progress the result is ignored
   // rather than scored, but the route still answers with success.
