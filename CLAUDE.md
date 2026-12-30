@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A cross-platform (Windows + Linux + macOS/Apple Silicon) desktop Twitch bot toolkit — a small always-visible
+A cross-platform (Windows + Linux + macOS/Apple Silicon) desktop Twitch bot toolkit — a small
 HUD bar that toggles independent bot modules on/off (sound commands, emote-triggered
 sounds, text-to-speech, chat reaction sounds). It's an Electron/TypeScript rewrite of an
 older Windows-only .NET WPF app. Two things shaped the architecture directly:
@@ -212,7 +212,11 @@ once at startup, never closed, and their factories take no `onClose`.
 
 Windows, all opened through the registry:
 - **HUD** — the only window visible during normal use. Frameless, transparent,
-  always-on-top, draggable via `-webkit-app-region: drag`. Renders one tile per
+  draggable via `-webkit-app-region: drag`. Minimizes to the taskbar, so it must
+  keep its taskbar entry; resizes that arrive while it's minimized wait for
+  restore. Deliberately **not** always-on-top (#25): it got in the way, was
+  unreliable on Windows 10, and Wayland gives apps no way to ask for it, while
+  Electron's `isAlwaysOnTop()` still reports true there. Renders one tile per
   registered bot module; left-click toggles enabled/disabled, right-click opens that
   module's manager window if it has one (driven by `hasManagerWindow` on each
   entry in the `hud:get-modules` payload, derived from `botDescriptors` — the

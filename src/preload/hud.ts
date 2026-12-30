@@ -21,6 +21,7 @@ const hudApi = {
   openSettings: (): void => ipcRenderer.send('hud:open-settings'),
   toggleSettings: (): void => ipcRenderer.send('hud:toggle-settings'),
   openLibrary: (id: string): void => ipcRenderer.send('hud:open-library', id),
+  minimize: (): void => ipcRenderer.send('hud:minimize'),
   quit: (): void => ipcRenderer.send('hud:quit'),
   resizeWindow: (width: number): void => ipcRenderer.send('hud:resize', width),
   onModulesChanged: (callback: (modules: ModuleSummary[]) => void): (() => void) => {

@@ -83,18 +83,26 @@ body {
   border-color: var(--color-status-error);
 }
 
+/* Three 20px buttons plus two 8px gaps come to 76px, the height of a tile, so
+   the stack lines up with the tiles and the bar's padding stays even. */
 #controls {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex: none;
 }
 
 #settings-button,
+#minimize-button,
 #close-button {
-  width: 28px;
-  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  line-height: 1;
   flex: none;
   border-radius: 50%;
   border: none;
@@ -103,8 +111,9 @@ body {
   cursor: pointer;
 }
 
-#settings-button {
-  font-size: 15px;
+#settings-button,
+#minimize-button {
+  font-size: 12px;
 }
 
 /* Pill-shaped and accent-colored, deliberately unlike both the square tiles
@@ -137,7 +146,7 @@ body {
 }
 
 #close-button {
-  font-size: 12px;
+  font-size: 10px;
   background: rgba(0, 0, 0, 0.2);
   color: rgba(255, 255, 255, 0.75);
 }

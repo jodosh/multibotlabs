@@ -52,8 +52,10 @@ function loadRenderer(win: BrowserWindow, name: string, query?: Record<string, s
 }
 
 // The only window visible during normal streaming use: small, frameless,
-// draggable, shows a HUD tile per bot. Never minimized/hidden by the user —
-// toggling a bot happens right on the bar, no separate window to manage.
+// draggable, shows a HUD tile per bot. It keeps its taskbar entry
+// (skipTaskbar: false) because that is how a minimized or covered bar is
+// brought back. Deliberately not alwaysOnTop: it got in the way (#25), held
+// only on some launches on Windows 10, and Wayland has no way to ask for it.
 export function createHudWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 420,
@@ -61,7 +63,6 @@ export function createHudWindow(): BrowserWindow {
     resizable: false,
     frame: false,
     transparent: true,
-    alwaysOnTop: true,
     skipTaskbar: false,
     icon: appIcon(),
     webPreferences: {
